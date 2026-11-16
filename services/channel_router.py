@@ -37,8 +37,10 @@ CANAIS = {
 }
 
 
-def escolher_canal(categoria):
-    categoria = categoria.lower().strip()
+def categoria_interna(categoria):
+    """Normaliza a categoria do classificador para a chave de CANAIS."""
+
+    categoria = str(categoria or "outros").lower().strip()
 
     mapa_categorias = {
         # Categorias internas
@@ -123,21 +125,82 @@ def escolher_canal(categoria):
         "cadeira escritorio": "outros"
     }
 
-    categoria_interna = mapa_categorias.get(categoria)
+    interna = mapa_categorias.get(categoria)
 
-    if categoria_interna is None:
+    if interna is None:
         print(
             f"⚠️ Categoria desconhecida: {categoria}. "
             "Enviando para #outros."
         )
 
-        categoria_interna = "outros"
+        interna = "outros"
 
-    canal_id = CANAIS[categoria_interna]
+    return interna
+
+
+def escolher_canal(categoria):
+    """Canal padrão (IDs fixos acima) para a categoria."""
+
+    interna = categoria_interna(categoria)
+    canal_id = CANAIS[interna]
 
     print(
         f"🧭 Roteamento: "
-        f"{categoria} -> {categoria_interna} -> {canal_id}"
+        f"{categoria} -> {interna} -> {canal_id}"
     )
 
     return canal_id
+
+
+def _guild_do_canal(bot, canal_id):
+    canal = bot.get_channel(canal_id) if bot else None
+    guild = getattr(canal, "guild", None)
+
+    return guild.id if guild else None
+
+
+def escolher_destinos(bot, categoria):
+    """
+    Lista de (guild_id, canal_id) onde a oferta deve ser publicada:
+    um canal por servidor.
+
+      - Servidores configurados com /canal usam o canal da categoria ou,
+        na falta dele, o canal 'padrao' (sem nenhum dos dois: não recebem).
+      - Os IDs fixos de CANAIS valem para o servidor deles enquanto esse
+        servidor não tiver configuração própria.
+    """
+
+    # Import local: evita import circular database <-> services.
+    from database import listar_canais_servidor
+
+    interna = categoria_interna(categoria)
+
+    try:
+        por_servidor = listar_canais_servidor()
+
+    except Exception as erro:
+        print(f"⚠️ Canais por servidor indisponíveis: {erro}")
+        por_servidor = {}
+
+    destinos = []
+
+    for guild_id, canais in por_servidor.items():
+        canal_id = canais.get(interna) or canais.get("padrao")
+
+        if canal_id:
+            destinos.append((guild_id, canal_id))
+
+    canal_fixo = CANAIS.get(interna)
+
+    if canal_fixo:
+        guild_fixo = _guild_do_canal(bot, canal_fixo)
+
+        if guild_fixo not in por_servidor:
+            destinos.append((guild_fixo, canal_fixo))
+
+    print(
+        f"🧭 Roteamento: {categoria} -> {interna} -> "
+        + (", ".join(f"{g}:{c}" for g, c in destinos) or "nenhum canal")
+    )
+
+    return destinos

@@ -22,6 +22,7 @@ from database import (
     listar_lojas,
     remover_alerta,
 )
+from services.afiliados import link_para_servidor
 
 
 POR_PAGINA = 5
@@ -136,8 +137,15 @@ def montar_embed(estado, total, linhas):
     for posicao, item in enumerate(
         linhas, start=pagina * POR_PAGINA + 1
     ):
+        link = link_para_servidor(
+            item["loja"],
+            item["url"],
+            estado.get("guild_id"),
+            url_padrao=item.get("url_afiliado"),
+        )
+
         blocos.append(
-            f"**{posicao}. [{item['nome'][:90]}]({item.get('link') or item['url']})**\n"
+            f"**{posicao}. [{item['nome'][:90]}]({link})**\n"
             f"🏬 {item['loja']} • ~~{brl(item['preco_anterior'])}~~ → "
             f"**{brl(item['preco_atual'])}**\n"
             f"📉 **{item['desconto_pct']:.1f}% OFF** • "
@@ -261,8 +269,10 @@ def estado_inicial(
     loja=None,
     preco_max=None,
     periodo="24h",
+    guild_id=None,
 ):
     return {
+        "guild_id": guild_id,
         "ordem": ordem,
         "categoria": categoria,
         "loja": loja,
@@ -313,7 +323,10 @@ class Consultas(commands.Cog):
         loja: str | None = None,
         preco_max: app_commands.Range[float, 1] | None = None,
     ):
-        estado = estado_inicial(ordem, categoria, loja, preco_max, periodo)
+        estado = estado_inicial(
+            ordem, categoria, loja, preco_max, periodo,
+            guild_id=interaction.guild_id,
+        )
 
         total, linhas = consultar(estado)
 
@@ -341,7 +354,9 @@ class Consultas(commands.Cog):
 
     @commands.command(name="melhores")
     async def melhores_prefixo(self, ctx, *argumentos):
-        estado = estado_inicial()
+        estado = estado_inicial(
+            guild_id=ctx.guild.id if ctx.guild else None
+        )
 
         for argumento in argumentos:
             chave = argumento.lower()
@@ -398,7 +413,9 @@ class Consultas(commands.Cog):
             )
             return
 
-        criado = adicionar_alerta(interaction.user.id, palavras)
+        criado = adicionar_alerta(
+            interaction.user.id, palavras, interaction.guild_id
+        )
 
         await interaction.response.send_message(
             f"🔔 Alerta criado: **{palavras}**. Avisarei por DM "
@@ -410,7 +427,9 @@ class Consultas(commands.Cog):
 
     @commands.command(name="alerta")
     async def alerta_prefixo(self, ctx, *, palavras: str):
-        criado = adicionar_alerta(ctx.author.id, palavras)
+        criado = adicionar_alerta(
+            ctx.author.id, palavras, ctx.guild.id if ctx.guild else None
+        )
 
         await ctx.reply(
             f"🔔 Alerta criado: **{palavras}**."

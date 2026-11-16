@@ -19,6 +19,36 @@ lista o que falta para colocar tudo em produção.
 Já testado (banco temporário): tag da Amazon, modelo de rede, loja sem afiliado,
 produto repetido, aviso de falta de login do ML.
 
+## Afiliados e canais por servidor
+
+Cada servidor do Discord tem o seu próprio link de afiliado para cada loja,
+aplicado a qualquer produto dessa loja na hora de publicar
+(`services/comando_config.py`, apenas para quem tem "Gerenciar servidor"):
+
+| Comando | O que faz |
+|---|---|
+| `/afiliado definir loja modelo` | salva o afiliado da loja neste servidor |
+| `/afiliado remover loja` | volta ao link padrão do bot (.env / portal ML) |
+| `/afiliado listar` | mostra o que cada loja usa neste servidor |
+| `/afiliado testar loja url` | mostra o link gerado para um produto |
+| `/canal definir categoria canal` | canal que recebe a categoria (`padrao` = todas as sem canal próprio) |
+| `/canal remover` / `/canal listar` | gerencia os canais do servidor |
+
+Formatos do modelo:
+
+- ID puro (atalho): Amazon `seu-id-20` → `tag=`; Mercado Livre `seu_nick` → `matt_word=`.
+- Parâmetros: `tag=seu-id-20`, `matt_word=NICK&matt_tool=ID` (substituem os de mesmo nome).
+- URL com marcadores: `{url}`, `{url_codificada}`, `{caminho}` (path+query), `{id}`.
+  Ex.: `https://rede.exemplo/deeplink?id=SEU_ID&u={url_codificada}` ou
+  `https://www.magazinevoce.com.br/magazineSUALOJA/{caminho}`.
+
+Prioridade do link: afiliado do servidor → padrão do bot → URL original.
+A mesma regra vale para `/melhores` e para as DMs de `/alerta` (usa o servidor
+onde o alerta foi criado). A anti-duplicação agora é por servidor.
+
+Os IDs fixos em `services/channel_router.py` continuam valendo para o servidor
+original enquanto ele não tiver nenhum `/canal` configurado.
+
 ## O que falta fazer
 
 ### 1. Credenciais e configuração (.env)

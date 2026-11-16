@@ -1,7 +1,7 @@
 from services.category_classifier import eh_tecnologia, identificar_categoria
-from services.channel_router import escolher_canal
+from services.channel_router import escolher_destinos
 from services.deal_score import analisar_oferta
-from services.afiliados import aplicar_afiliado
+from services.afiliados import aplicar_afiliado, produto_para_servidor
 from services.alertas import notificar_alertas
 from services.discord_sender import enviar_oferta
 
@@ -26,8 +26,9 @@ async def processar_produto(bot, produto):
         -> Deal Score
         -> segurança de preço
         -> histórico
-        -> anti-duplicação
-        -> roteamento
+        -> roteamento (um canal por servidor)
+        -> anti-duplicação por servidor
+        -> link de afiliado do servidor
         -> Discord
     """
 
@@ -346,13 +347,92 @@ async def processar_produto(bot, produto):
         }
 
     # ========================================================
-    # 8. ANTI-DUPLICAÇÃO
+    # 8. ESCOLHER SERVIDORES/CANAIS
     # ========================================================
 
-    if oferta_ja_publicada(
-        chave_url,
-        preco_atual
-    ):
+    destinos = escolher_destinos(
+        bot,
+        oferta["categoria"]
+    )
+
+    if not destinos:
+        print(
+            f"⏸️ Nenhum servidor com canal para "
+            f"'{oferta['categoria']}': {oferta['nome'][:60]}"
+        )
+
+        return {
+            "status": "sem_canal",
+            "oferta": oferta
+        }
+
+    # ========================================================
+    # 9. PUBLICAR EM CADA SERVIDOR (com o afiliado dele)
+    # ========================================================
+
+    publicados = []
+    duplicados = 0
+    falhas = 0
+
+    for guild_id, canal_id in destinos:
+
+        # Anti-duplicação por servidor.
+        if oferta_ja_publicada(
+            chave_url,
+            preco_atual,
+            guild_id=guild_id,
+            canal_id=canal_id
+        ):
+            duplicados += 1
+            continue
+
+        oferta_servidor = produto_para_servidor(
+            oferta,
+            guild_id
+        )
+
+        print(
+            f"📡 Servidor {guild_id} • canal {canal_id} • "
+            f"link: {oferta_servidor['url']}"
+        )
+
+        try:
+            enviado = await enviar_oferta(
+                bot,
+                canal_id,
+                oferta_servidor
+            )
+
+        except Exception as erro:
+            print(f"❌ Erro enviando para o canal {canal_id}: {erro}")
+            enviado = False
+
+        if not enviado:
+            falhas += 1
+            continue
+
+        registrar_oferta_publicada(
+            nome=oferta["nome"],
+            url=chave_url,
+            preco=preco_atual,
+            canal_id=canal_id,
+            guild_id=guild_id
+        )
+
+        publicados.append((guild_id, canal_id))
+
+    if not publicados:
+        if falhas:
+            print(
+                f"❌ Falha enviando oferta: "
+                f"{oferta['nome']}"
+            )
+
+            return {
+                "status": "erro_envio",
+                "oferta": oferta
+            }
+
         print(
             f"⏭️ Oferta duplicada ignorada: "
             f"{oferta['nome']}"
@@ -364,61 +444,8 @@ async def processar_produto(bot, produto):
         }
 
     # ========================================================
-    # 9. ESCOLHER CANAL
+    # 10. ALERTAS POR DM
     # ========================================================
-
-    canal_id = escolher_canal(
-        oferta["categoria"]
-    )
-
-    if canal_id is None:
-        print(
-            f"⏸️ Sem canal configurado para "
-            f"'{oferta['categoria']}' (defina CANAL_PC no .env): "
-            f"{oferta['nome'][:60]}"
-        )
-
-        return {
-            "status": "sem_canal",
-            "oferta": oferta
-        }
-
-    print(
-        f"📡 Canal escolhido: "
-        f"{canal_id}"
-    )
-
-    # ========================================================
-    # 10. PUBLICAR NO DISCORD
-    # ========================================================
-
-    enviado = await enviar_oferta(
-        bot,
-        canal_id,
-        oferta
-    )
-
-    if not enviado:
-        print(
-            f"❌ Falha enviando oferta: "
-            f"{oferta['nome']}"
-        )
-
-        return {
-            "status": "erro_envio",
-            "oferta": oferta
-        }
-
-    # ========================================================
-    # 11. REGISTRAR PUBLICAÇÃO
-    # ========================================================
-
-    registrar_oferta_publicada(
-        nome=oferta["nome"],
-        url=chave_url,
-        preco=preco_atual,
-        canal_id=canal_id
-    )
 
     try:
         await notificar_alertas(bot, oferta)
@@ -428,11 +455,12 @@ async def processar_produto(bot, produto):
 
     print(
         f"🔥 PROCESSAMENTO CONCLUÍDO: "
-        f"{oferta['nome']}"
+        f"{oferta['nome']} ({len(publicados)} servidor(es))"
     )
 
     return {
         "status": "publicada",
         "oferta": oferta,
-        "canal_id": canal_id
+        "canal_id": publicados[0][1],
+        "destinos": publicados
     }

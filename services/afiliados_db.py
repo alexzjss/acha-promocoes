@@ -87,7 +87,139 @@ def inicializar_banco():
             """
         )
 
+        # Link de afiliado de cada loja em cada servidor do Discord.
+        conexao.execute(
+            """
+            CREATE TABLE IF NOT EXISTS afiliados_servidor (
+                guild_id INTEGER NOT NULL,
+
+                loja TEXT NOT NULL,
+
+                modelo TEXT NOT NULL,
+
+                atualizado_por INTEGER,
+
+                atualizado_em TEXT NOT NULL,
+
+                PRIMARY KEY (guild_id, loja)
+            )
+            """
+        )
+
         conexao.commit()
+
+
+# ============================================================
+# AFILIADOS POR SERVIDOR
+# ============================================================
+
+def definir_modelo_servidor(
+    guild_id,
+    loja,
+    modelo,
+    usuario_id=None
+):
+    """loja = chave normalizada (ex.: 'KABUM', 'MERCADOLIVRE')."""
+
+    agora = datetime.now().isoformat(
+        timespec="seconds"
+    )
+
+    with conectar() as conexao:
+
+        conexao.execute(
+            """
+            INSERT INTO afiliados_servidor (
+                guild_id,
+                loja,
+                modelo,
+                atualizado_por,
+                atualizado_em
+            )
+            VALUES (?, ?, ?, ?, ?)
+
+            ON CONFLICT(guild_id, loja)
+            DO UPDATE SET
+                modelo = excluded.modelo,
+                atualizado_por = excluded.atualizado_por,
+                atualizado_em = excluded.atualizado_em
+            """,
+            (
+                int(guild_id),
+                loja,
+                modelo,
+                usuario_id,
+                agora
+            )
+        )
+
+        conexao.commit()
+
+
+def remover_modelo_servidor(
+    guild_id,
+    loja
+):
+    with conectar() as conexao:
+
+        cursor = conexao.execute(
+            """
+            DELETE FROM afiliados_servidor
+            WHERE guild_id = ?
+            AND loja = ?
+            """,
+            (
+                int(guild_id),
+                loja
+            )
+        )
+
+        conexao.commit()
+
+    return cursor.rowcount > 0
+
+
+def buscar_modelo_servidor(
+    guild_id,
+    loja
+):
+    with conectar() as conexao:
+
+        resultado = conexao.execute(
+            """
+            SELECT modelo
+            FROM afiliados_servidor
+            WHERE guild_id = ?
+            AND loja = ?
+            """,
+            (
+                int(guild_id),
+                loja
+            )
+        ).fetchone()
+
+    return resultado["modelo"] if resultado else None
+
+
+def listar_modelos_servidor(
+    guild_id
+):
+    with conectar() as conexao:
+
+        resultados = conexao.execute(
+            """
+            SELECT loja, modelo, atualizado_em
+            FROM afiliados_servidor
+            WHERE guild_id = ?
+            ORDER BY loja
+            """,
+            (int(guild_id),)
+        ).fetchall()
+
+    return [
+        dict(resultado)
+        for resultado in resultados
+    ]
 
 
 # ============================================================

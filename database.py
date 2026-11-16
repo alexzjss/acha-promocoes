@@ -69,6 +69,28 @@ def criar_banco():
         )
     """)
 
+    # Canal de cada categoria em cada servidor (comando /canal).
+    # categoria = 'padrao' recebe as categorias sem canal próprio.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS canais_servidor (
+            guild_id INTEGER NOT NULL,
+            categoria TEXT NOT NULL,
+            canal_id INTEGER NOT NULL,
+            PRIMARY KEY (guild_id, categoria)
+        )
+    """)
+
+    # Migrações: servidor da publicação (anti-duplicação por servidor)
+    # e servidor onde o alerta foi criado (link afiliado da DM).
+    for tabela in ("ofertas_publicadas", "alertas"):
+        try:
+            cursor.execute(
+                f"ALTER TABLE {tabela} ADD COLUMN guild_id INTEGER"
+            )
+
+        except sqlite3.OperationalError:
+            pass  # coluna já existe
+
     conn.commit()
     conn.close()
 
@@ -79,20 +101,44 @@ def criar_banco():
 # VERIFICA SE UMA OFERTA JÁ FOI PUBLICADA
 # ============================================================
 
-def oferta_ja_publicada(url, preco):
+def oferta_ja_publicada(url, preco, guild_id=None, canal_id=None):
+    """
+    Verifica se a oferta já saiu nesse preço. Com guild_id, a checagem é
+    por servidor (registros antigos, sem servidor, contam pelo canal).
+    """
+
     conn = conectar()
     cursor = conn.cursor()
 
-    cursor.execute("""
-        SELECT id
-        FROM ofertas_publicadas
-        WHERE url = ?
-        AND preco = ?
-        LIMIT 1
-    """, (
-        url,
-        preco
-    ))
+    if guild_id is None:
+        cursor.execute("""
+            SELECT id
+            FROM ofertas_publicadas
+            WHERE url = ?
+            AND preco = ?
+            LIMIT 1
+        """, (
+            url,
+            preco
+        ))
+
+    else:
+        cursor.execute("""
+            SELECT id
+            FROM ofertas_publicadas
+            WHERE url = ?
+            AND preco = ?
+            AND (
+                guild_id = ?
+                OR (guild_id IS NULL AND canal_id = ?)
+            )
+            LIMIT 1
+        """, (
+            url,
+            preco,
+            guild_id,
+            canal_id
+        ))
 
     resultado = cursor.fetchone()
 
@@ -109,7 +155,8 @@ def registrar_oferta_publicada(
     nome,
     url,
     preco,
-    canal_id
+    canal_id,
+    guild_id=None
 ):
     conn = conectar()
     cursor = conn.cursor()
@@ -119,14 +166,16 @@ def registrar_oferta_publicada(
             nome,
             url,
             preco,
-            canal_id
+            canal_id,
+            guild_id
         )
-        VALUES (?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?)
     """, (
         nome,
         url,
         preco,
-        canal_id
+        canal_id,
+        guild_id
     ))
 
     conn.commit()
@@ -352,16 +401,26 @@ def listar_lojas():
 # ALERTAS POR PALAVRA-CHAVE
 # ============================================================
 
-def adicionar_alerta(user_id, palavras):
+def adicionar_alerta(user_id, palavras, guild_id=None):
     conn = conectar()
     cursor = conn.cursor()
 
     cursor.execute(
-        "INSERT OR IGNORE INTO alertas (user_id, palavras) VALUES (?, ?)",
-        (user_id, palavras.lower().strip())
+        "INSERT OR IGNORE INTO alertas (user_id, palavras, guild_id) "
+        "VALUES (?, ?, ?)",
+        (user_id, palavras.lower().strip(), guild_id)
     )
 
     criado = cursor.rowcount > 0
+
+    # Alerta repetido criado em outro servidor: passa a usar o
+    # afiliado do servidor mais recente.
+    if not criado and guild_id is not None:
+        cursor.execute(
+            "UPDATE alertas SET guild_id = ? "
+            "WHERE user_id = ? AND palavras = ?",
+            (guild_id, user_id, palavras.lower().strip())
+        )
 
     conn.commit()
     conn.close()
@@ -386,11 +445,14 @@ def remover_alerta(user_id, palavras):
     return removido
 
 
-def listar_alertas(user_id=None):
+def listar_alertas(user_id=None, com_servidor=False):
     conn = conectar()
     cursor = conn.cursor()
 
-    if user_id is None:
+    if com_servidor:
+        cursor.execute("SELECT user_id, palavras, guild_id FROM alertas")
+
+    elif user_id is None:
         cursor.execute("SELECT user_id, palavras FROM alertas")
     else:
         cursor.execute(
@@ -403,6 +465,65 @@ def listar_alertas(user_id=None):
     conn.close()
 
     return alertas
+
+
+# ============================================================
+# CANAIS POR SERVIDOR
+# ============================================================
+
+def definir_canal_servidor(guild_id, categoria, canal_id):
+    conn = conectar()
+
+    conn.execute("""
+        INSERT INTO canais_servidor (guild_id, categoria, canal_id)
+        VALUES (?, ?, ?)
+        ON CONFLICT(guild_id, categoria)
+        DO UPDATE SET canal_id = excluded.canal_id
+    """, (int(guild_id), categoria, int(canal_id)))
+
+    conn.commit()
+    conn.close()
+
+
+def remover_canal_servidor(guild_id, categoria):
+    conn = conectar()
+
+    cursor = conn.execute(
+        "DELETE FROM canais_servidor WHERE guild_id = ? AND categoria = ?",
+        (int(guild_id), categoria)
+    )
+
+    removido = cursor.rowcount > 0
+
+    conn.commit()
+    conn.close()
+
+    return removido
+
+
+def listar_canais_servidor(guild_id=None):
+    """
+    Sem guild_id: {guild_id: {categoria: canal_id}} de todos os servidores.
+    Com guild_id: {categoria: canal_id} daquele servidor.
+    """
+
+    conn = conectar()
+
+    linhas = conn.execute(
+        "SELECT guild_id, categoria, canal_id FROM canais_servidor"
+    ).fetchall()
+
+    conn.close()
+
+    todos = {}
+
+    for gid, categoria, canal_id in linhas:
+        todos.setdefault(gid, {})[categoria] = canal_id
+
+    if guild_id is not None:
+        return todos.get(int(guild_id), {})
+
+    return todos
 
 
 # ============================================================

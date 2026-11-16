@@ -3,6 +3,7 @@ import unicodedata
 import discord
 
 from database import listar_alertas
+from services.afiliados import produto_para_servidor
 
 
 def _normalizar(texto):
@@ -24,17 +25,20 @@ async def notificar_alertas(bot, oferta):
 
     avisados = set()
 
-    for user_id, palavras in listar_alertas():
+    for user_id, palavras, guild_id in listar_alertas(com_servidor=True):
         if user_id in avisados:
             continue
 
         if not alerta_combina(palavras, oferta["nome"]):
             continue
 
+        # Link com o afiliado do servidor onde o alerta foi criado.
+        link = produto_para_servidor(oferta, guild_id)["url"]
+
         embed = discord.Embed(
             title=f"🔔 Alerta: {palavras}",
             description=(
-                f"**[{oferta['nome']}]({oferta['url']})**\n"
+                f"**[{oferta['nome']}]({link})**\n"
                 f"~~R$ {oferta['preco_anterior']:.2f}~~ → "
                 f"**R$ {oferta['preco_atual']:.2f}** "
                 f"({oferta['desconto']:.1f}% OFF) • {oferta['loja']}"

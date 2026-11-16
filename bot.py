@@ -5,6 +5,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 
 from database import criar_banco
+from services.afiliados_db import inicializar_banco as criar_banco_afiliados
 from services.deal_processor import processar_produto
 from services.scheduler import iniciar_scheduler
 
@@ -28,21 +29,27 @@ async def setup_hook():
     # Registra /melhores, /alerta etc. e sincroniza com o Discord.
     await bot.load_extension("services.comando_melhores")
 
+    # /afiliado e /canal: configuração própria de cada servidor.
+    await bot.load_extension("services.comando_config")
+
     guild_id = os.getenv("DISCORD_GUILD_ID")
 
+    # Sincronização global: os comandos aparecem em todos os servidores
+    # onde o bot está (pode levar alguns minutos na primeira vez).
+    await bot.tree.sync()
+
     if guild_id:
-        # Sincronização por servidor aparece na hora (útil em testes).
+        # Cópia no servidor de testes aparece na hora (lá os comandos
+        # podem aparecer duplicados enquanto a global propaga).
         guild = discord.Object(id=int(guild_id))
         bot.tree.copy_global_to(guild=guild)
         await bot.tree.sync(guild=guild)
-
-    else:
-        await bot.tree.sync()
 
 
 @bot.event
 async def on_ready():
     criar_banco()
+    criar_banco_afiliados()
 
     # on_ready pode disparar de novo em reconexões;
     # iniciar_scheduler ignora chamadas repetidas.
